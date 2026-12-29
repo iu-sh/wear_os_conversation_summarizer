@@ -34,7 +34,7 @@ Record a conversation from a Wear OS Tile. On your Android phone, play it back, 
 
 You'll need a paired Android phone and Wear OS watch, both with Google Play services and **API 31 or newer**. The original capture and transfer flow was tried on a Pixel Watch 4 and a Galaxy S23 Ultra. Other devices and newer features need more testing.
 
-1. **Install a matching pair.** Download `Cadence-pair` from a successful [Android Actions run](https://github.com/iu-sh/wear_os_conversation_summarizer/actions/workflows/android.yml) while signed in to GitHub. Unzip the artifact. Install `phone-debug.apk` on the phone and `wear-debug.apk` on the watch **from the same run**. Artifacts expire after 14 days.
+1. **Install a matching pair.** While signed in to GitHub, download `Cadence-alpha` from a successful [Sign alpha pair run](https://github.com/iu-sh/wear_os_conversation_summarizer/actions/workflows/sign-alpha.yml). Unzip it. Install `phone-alpha.apk` on the phone and `wear-alpha.apk` on the watch **from the same run**. Artifacts expire after 14 days. The `Cadence-pair` artifact from the build workflow is for disposable tests and uses a different certificate.
 2. **Open both apps.** On the watch, long-press a Tile, choose **Add tile**, and select **Cadence**. You can also start from the app list.
 3. **Try a short recording.** Tap **Record**, review the consent notice, grant microphone access and allow notifications for the Stop control. Wait for the timer. Speak near the watch, then tap **Stop**. Recordings stop after 90 minutes.
 4. **Check Past on the watch.** If disconnected, Cadence queues the recording. The watch keeps its copy until the phone verifies the file and confirms storage. Reopen both apps or use **Retry sync** if needed. Past is a transfer history, not an audio backup.
@@ -49,8 +49,8 @@ Use a trusted computer. Authorize USB debugging on your phone or pair over wirel
 adb pair WATCH_IP:PAIRING_PORT
 adb connect WATCH_IP:CONNECTION_PORT
 adb devices -l
-adb -s PHONE_SERIAL install -r phone-debug.apk
-adb -s WATCH_SERIAL install -r wear-debug.apk
+adb -s PHONE_SERIAL install -r phone-alpha.apk
+adb -s WATCH_SERIAL install -r wear-alpha.apk
 ```
 
 Turn off debugging when finished. Both APKs must use `dev.iush.cadence` and the same signing certificate for the Wear Data Layer to work.
@@ -58,7 +58,7 @@ Turn off debugging when finished. Both APKs must use `dev.iush.cadence` and the 
 </details>
 
 > [!WARNING]
-> **Before updating:** CI generates a fresh debug signing key on each new runner. Android may reject an in-place update with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Don't uninstall to fix this until all transfers have finished and you've exported and checked every recording you want to keep. Uninstalling erases app-private data and settings. ZIPs are readable archives, not in-app restore points.
+> **Before updating:** Use the same signing identity for every update. `Cadence-alpha` keeps a persistent certificate across signed builds. Switching from a temporary debug build, another fork or a different key can cause `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. Don't uninstall until pending transfers finish and you have verified backups. Uninstalling deletes private recordings, settings and the saved Gemini key. ZIP exports are readable archives, not in-app restore points.
 
 ## Choose a processing mode
 
@@ -104,7 +104,7 @@ Drive backup runs **one conversation at a time, on demand**. Run it again to upd
 
 ## Build and contribute
 
-The [Android workflow](.github/workflows/android.yml) builds both modules, runs unit tests and lint, checks the APK signatures match, and publishes the pair with SHA-256 checksums. No Gemini key, model download or Drive credentials are needed to build. With **JDK 17**, **Gradle 8.13** and **Android SDK 36** already configured:
+The [Android workflow](.github/workflows/android.yml) builds both modules, runs tests and lint, and publishes a temporary debug pair with SHA-256 checksums. Maintainers can [sign a successful main build](docs/SIGNING.md) with a persistent test certificate. These are still **debuggable alpha APKs**, not production releases. No Gemini key, model download or Drive credentials are needed to build. With **JDK 17**, **Gradle 8.13** and **Android SDK 36** already configured:
 
 ```sh
 gradle testDebugUnitTest assembleDebug lintDebug
