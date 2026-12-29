@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="WatchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/ink</item>
+        <item name="android:colorAccent">@color/coral</item>
+        <item name="android:windowSwipeToDismiss">true</item>
+    </style>
+    <color name="ink">#0C0E0F</color>
+    <color name="paper">#FFF8ED</color>
+    <color name="coral">#FF684F</color>
+    <color name="mint">#8DE2C4</color>
+    <color name="slate">#262B2E</color>
+    <color name="muted">#BFC6C7</color>
+
+    <string name="watch_app_name">Cadence</string>
+    <string name="tile_description">Record a conversation or check past recordings.</string>
+    <string name="record">Record</string>
+    <string name="past">Past</string>
+    <string name="stop">Stop</string>
+    <string name="recording">Recording</string>
+    <string name="channel_name">Recording controls</string>
+    <string name="notification_body">Tap to view the timer • 90 min limit</string>
+    <string name="notification_off">Notifications off. Stop here.</string>
+    <string name="starting">Starting…</string>
+    <string name="saving">Saving…</string>
+    <string name="saved">Saved</string>
+    <string name="limit_saved">90 min • Saved</string>
+    <string name="saved_retry">Saved. Retry sync in Past.</string>
+    <string name="start_error">Could not start. Check microphone access and watch storage.</string>
+    <string name="mic_required">Allow microphone access in Settings to record.</string>
+    <string name="save_error">Recording interrupted. Check Past for partial audio.</string>
+    <string name="empty_recording">No audio saved. Try recording for longer.</string>
+    <string name="consent_title">Before recording</string>
+    <string name="consent_details">Get everyone’s consent first. Audio syncs to your phone via Wear Data Layer, which may relay it through Google. Recordings stop at 90 minutes.</string>
+    <string name="agree_record">Agree &amp; record</string>
+    <string name="cancel">Cancel</string>
+    <string name="retry">Retry sync</string>
+    <string name="retry_sent">Sync requested</string>
+    <string name="sync_error">Could not request sync. Retry in Past.</string>
+    <string name="history_error">Could not read watch history.</string>
+    <string name="no_history">No recordings yet</string>
+    <string name="delivered">Delivered</string>
+    <string name="pending">Waiting to sync</string>
+    <string name="back">Back</string>
+    <string name="interrupted">Interrupted</string>
+    <string name="partial_in_past">Partial audio in Past</string>
+    <string name="partial_details">Some audio may be missing. Save complete audio to sync to your phone?</string>
+    <string name="recover">Save &amp; sync</string>
+    <string name="discard">Discard</string>
+    <string name="discard_question">Delete this partial recording from your watch?</string>
+    <string name="delete_audio">Delete</string>
+    <string name="recovery_failed">No complete audio found. You can discard this file.</string>
+    <string name="file_error">Could not update the file. Check storage and retry.</string>
+</resources>

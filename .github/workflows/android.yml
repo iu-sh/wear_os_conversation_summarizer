@@ -1,0 +1,60 @@
+name: Android
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@f236b35da9d031e13b1005234ebe4392ed54c580 # v5.0.0
+        with:
+          gradle-version: '8.13'
+      - name: Prepare SDK and one shared debug certificate
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          fi
+      - name: Build and run unit tests
+        run: gradle --no-daemon --console=plain --continue testDebugUnitTest assembleDebug
+      - name: Check paired APK signatures
+        run: |
+          set -euo pipefail
+          mkdir pair
+          cp {phone,wear}/build/outputs/apk/debug/*-debug.apk pair/
+          for apk in pair/*.apk; do
+            "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "$apk" | grep 'certificate SHA-' > "$apk.cert"
+          done
+          diff pair/*.cert
+          cat pair/phone-debug.apk.cert >> "$GITHUB_STEP_SUMMARY"
+          (cd pair && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Cadence-pair
+          path: pair/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Android lint
+        run: gradle --no-daemon --console=plain --continue lintDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: checks
+          path: '*/build/reports/'
+          retention-days: 7
