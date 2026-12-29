@@ -284,12 +284,8 @@ object Gemma {
                 if (summary.isEmpty()) throw ProcessingError("Empty segment summary. Review the transcript and retry.")
                 mapped.add(summary)
             }
-            val initialSummaries = if (mapped.isEmpty()) {
-                listOf(fullTranscript.take(DIRECT_SUMMARY_MAX_CHARS))
-            } else {
-                mapped
-            }
-            reduceSummaries(initialSummaries, progress, infer)
+            if (mapped.isEmpty()) throw ProcessingError("Gemma could not summarize this transcript.")
+            reduceSummaries(mapped, progress, infer)
         }
 
         progress("Creating notes...")
@@ -344,11 +340,8 @@ object Gemma {
                     next.add(merged)
                 }
             }
-            current = if (next.isEmpty()) {
-                listOf(formatted.take(DIRECT_SUMMARY_MAX_CHARS))
-            } else {
-                next
-            }
+            if (next.isEmpty()) throw ProcessingError("Gemma could not combine the segment summaries.")
+            current = next
         }
     }
 

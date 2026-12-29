@@ -126,6 +126,27 @@ class GemmaTest {
     }
 
     @Test
+    fun reductionKeepsTheLastDecision() {
+        val closing = "CLOSING-DECISION"
+        var reduced = false
+        val source = "Some words. ".repeat(2400) + closing
+        Gemma.summarizeTranscript(source, {}) { _, prompt, _ ->
+            when {
+                prompt.startsWith(NOTES_PROMPT) -> {
+                    assertTrue(prompt.contains(closing))
+                    """{"title":"Review","summary":"Done","actions":[]}"""
+                }
+                prompt.startsWith("Combine") -> {
+                    reduced = true
+                    if (prompt.contains(closing)) closing else "Shorter version"
+                }
+                else -> "Discussion. ".repeat(125) + if (prompt.contains(closing)) closing else ""
+            }
+        }
+        assertTrue(reduced)
+    }
+
+    @Test
     fun summarizeTranscript_retriesMalformedJsonOnceAndPropagatesCancellation() {
         var attempts = 0
         val analysis = Gemma.summarizeTranscript(

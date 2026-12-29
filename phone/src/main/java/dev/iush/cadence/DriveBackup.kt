@@ -2,55 +2,32 @@ package dev.iush.cadence
 
 import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
-import android.content.IntentSender
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.auth.api.identity.AuthorizationClient
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.CommonStatusCodes
 import com.google.android.gms.common.api.Scope
@@ -98,19 +75,6 @@ private const val RESUMABLE_CHUNK_BYTES = 512 * 1024
 private const val CONNECT_TIMEOUT_MS = 20_000
 private const val READ_TIMEOUT_MS = 60_000
 
-private val CadenceInk = Color(0xFF100F0F)
-private val CadenceMint = Color(0xFF8DE2C4)
-private val CadenceCoral = Color(0xFFFF684F)
-
-private sealed interface DriveBackupUiState {
-    data object Idle : DriveBackupUiState
-    data object Authorizing : DriveBackupUiState
-    data class Syncing(val message: String, val progress: Float?) : DriveBackupUiState
-    data class Succeeded(val summary: DriveBackupSummary) : DriveBackupUiState
-    data class Cancelled(val message: String) : DriveBackupUiState
-    data class Failed(val message: String) : DriveBackupUiState
-}
-
 private data class DriveBackupSummary(
     val uploaded: Int,
     val updated: Int,
@@ -146,418 +110,102 @@ private class DriveApiException(
     val reason: String?
 ) : Exception("Drive API error $httpCode")
 
-/**
- * Explicit on-demand one-way backup button for a single [Note] to Google Drive.
- *
- * Shows a disclosure and confirmation dialog before requesting `drive.file` consent via
- * [AuthorizationClient], then creates or updates files inside app-created Drive folders without
- * ever deleting remote files.
- */
+/** The surrounding export dialog owns this operation. Dismissing it cancels the scope. */
 @Composable
 fun DriveBackupButton(note: Note) {
     val context = LocalContext.current
-    val activity = remember(context) { context.findActivity() }
-    val authClient = remember(activity, context) {
-        activity?.let(Identity::getAuthorizationClient)
-            ?: Identity.getAuthorizationClient(context.applicationContext)
-    }
-    val currentNote by rememberUpdatedState(note)
+    val auth = remember(context) { Identity.getAuthorizationClient(context) }
     val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf(false) }
+    var awaitingConsent by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var message by remember { mutableStateOf("") }
+    var progress by remember { mutableStateOf<Float?>(null) }
 
-    var showDisclosure by remember(note.id) { mutableStateOf(false) }
-    var uiState by remember(note.id) { mutableStateOf<DriveBackupUiState>(DriveBackupUiState.Idle) }
-    var activeJob by remember(note.id) { mutableStateOf<Job?>(null) }
-    var pendingRetryAfterClear by remember(note.id) { mutableStateOf(false) }
-
-    DisposableEffect(note.id) {
-        onDispose {
-            activeJob?.cancel()
-            activeJob = null
-        }
-    }
-
-    fun startUploadWithToken(
-        token: String,
-        retriedAfterClear: Boolean,
-        onReauthNeeded: () -> Unit
-    ) {
-        activeJob?.cancel()
-        val job = scope.launch {
-            uiState = DriveBackupUiState.Syncing("Preparing Google Drive backup…", null)
+    fun perform(action: suspend () -> Unit) {
+        if (job != null || note.busy) return
+        // Launch lazily so even an immediate authorization failure clears the correct job.
+        val pending = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
-                val summary = withContext(Dispatchers.IO) {
-                    backupNoteToDrive(
-                        context = context.applicationContext,
-                        note = currentNote,
-                        accessToken = token,
-                        onProgress = { message, fraction ->
-                            withContext(Dispatchers.Main) {
-                                uiState = DriveBackupUiState.Syncing(message, fraction)
-                            }
-                        }
-                    )
-                }
-                uiState = DriveBackupUiState.Succeeded(summary)
-            } catch (_: CancellationException) {
-                uiState = DriveBackupUiState.Cancelled(
-                    "Backup cancelled. Any files already uploaded remain in Google Drive."
-                )
-            } catch (_: DriveUnauthorizedException) {
-                clearCachedToken(authClient, token)
-                if (!retriedAfterClear) {
-                    onReauthNeeded()
-                } else {
-                    uiState = DriveBackupUiState.Failed(
-                        "Google Drive authorization expired or was revoked. Tap Back up to authorize again."
-                    )
-                }
+                action()
+            } catch (e: CancellationException) {
+                message = "Stopped. Documents already sent remain on Drive."
+                throw e
+            } catch (e: ApiException) {
+                message = mapAuthException(e)
             } catch (e: DriveApiException) {
-                uiState = DriveBackupUiState.Failed(mapDriveApiError(e))
+                message = mapDriveApiError(e)
             } catch (e: IOException) {
-                uiState = DriveBackupUiState.Failed(mapNetworkError(e))
-            } catch (e: IllegalStateException) {
-                uiState = DriveBackupUiState.Failed(e.message ?: "No local note files available to back up.")
+                message = mapNetworkError(e)
             } catch (_: Exception) {
-                uiState = DriveBackupUiState.Failed(
-                    "Could not complete Google Drive backup. Please check your connection and try again."
-                )
+                message = "Backup failed. Check Google Play services, OAuth setup and network access."
             } finally {
-                activeJob = null
+                job = null
+                progress = null
             }
         }
-        activeJob = job
+        job = pending
+        pending.start()
     }
 
-    val authTriggerHolder = remember(note.id) { mutableStateOf<(Boolean) -> Unit>({}) }
-
-    val authLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { activityResult ->
-        if (activityResult.resultCode == Activity.RESULT_CANCELED) {
-            uiState = DriveBackupUiState.Cancelled("Google Drive authorization was cancelled.")
-            return@rememberLauncherForActivityResult
-        }
-        val data = activityResult.data
-        if (activityResult.resultCode != Activity.RESULT_OK || data == null) {
-            uiState = DriveBackupUiState.Failed(
-                "Google Drive sign-in did not complete. Tap Back up to try again."
-            )
-            return@rememberLauncherForActivityResult
+    suspend fun upload(token: String?) {
+        if (token.isNullOrBlank()) {
+            message = "Drive access unavailable. Check OAuth setup and try again."
+            return
         }
         try {
-            val authResult = authClient.getAuthorizationResultFromIntent(data)
-            val token = authResult.accessToken
-            if (token.isNullOrBlank()) {
-                uiState = DriveBackupUiState.Failed(
-                    "Google Drive did not return an access token. Tap Back up to try again."
-                )
-            } else {
-                val retried = pendingRetryAfterClear
-                startUploadWithToken(token, retried) { authTriggerHolder.value(true) }
+            val summary = withContext(Dispatchers.IO) {
+                backupNoteToDrive(context.applicationContext, note, token) { status, fraction ->
+                    withContext(Dispatchers.Main) { message = status; progress = fraction }
+                }
             }
-        } catch (e: ApiException) {
-            uiState = DriveBackupUiState.Failed(mapAuthException(e))
-        } catch (_: Exception) {
-            uiState = DriveBackupUiState.Failed(
-                "Could not verify Google Drive authorization. Tap Back up to try again."
-            )
+            message = "Drive · " + summary.formatSummary()
+        } catch (_: DriveUnauthorizedException) {
+            clearCachedToken(auth, token)
+            message = "Drive authorization expired. Back up again to reconnect."
         }
     }
 
-    val triggerAuthorization: (Boolean) -> Unit = { retriedAfterClear ->
-        activeJob?.cancel()
-        pendingRetryAfterClear = retriedAfterClear
-        activeJob = scope.launch {
-            val availability = GoogleApiAvailability.getInstance()
-                .isGooglePlayServicesAvailable(context)
-            if (availability != ConnectionResult.SUCCESS) {
-                uiState = DriveBackupUiState.Failed(
-                    "Google Play services is unavailable or needs updating on this device to authorize Google Drive."
-                )
-                return@launch
-            }
-            uiState = DriveBackupUiState.Authorizing
-            try {
-                val request = AuthorizationRequest.builder()
-                    .setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE)))
-                    .build()
-                val authResult = authClient.authorize(request).await()
-                if (authResult.hasResolution()) {
-                    val pendingIntent = authResult.pendingIntent
-                    if (pendingIntent == null) {
-                        uiState = DriveBackupUiState.Failed(
-                            "Google Drive consent prompt could not be opened. Ensure OAuth is configured for this build."
-                        )
-                    } else {
-                        try {
-                            authLauncher.launch(
-                                IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                            )
-                        } catch (_: IntentSender.SendIntentException) {
-                            uiState = DriveBackupUiState.Failed(
-                                "Could not launch the Google Drive consent screen."
-                            )
-                        }
-                    }
-                } else {
-                    val token = authResult.accessToken
-                    if (token.isNullOrBlank()) {
-                        uiState = DriveBackupUiState.Failed(
-                            "Google Drive authorization returned no access token. Try again."
-                        )
-                    } else {
-                        startUploadWithToken(token, retriedAfterClear) {
-                            authTriggerHolder.value(true)
-                        }
-                    }
-                }
-            } catch (_: CancellationException) {
-                uiState = DriveBackupUiState.Cancelled("Google Drive authorization was cancelled.")
-            } catch (e: ApiException) {
-                uiState = DriveBackupUiState.Failed(mapAuthException(e))
-            } catch (_: Exception) {
-                uiState = DriveBackupUiState.Failed(
-                    "Google Drive authorization failed. Verify Google Play services and OAuth configuration."
-                )
-            }
+    val authorize = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (!awaitingConsent) return@rememberLauncherForActivityResult
+        awaitingConsent = false
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) message = "Drive access cancelled."
+        else perform { upload(auth.getAuthorizationResultFromIntent(data).accessToken) }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodyMedium)
+        if (job != null) {
+            if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+            TextButton(onClick = { job?.cancel() }) { Text("Stop backup") }
+        } else {
+            OutlinedButton(onClick = { confirm = true }, enabled = !note.busy && !awaitingConsent,
+                modifier = Modifier.fillMaxWidth()) { Text("Back up to Google Drive") }
         }
     }
-    authTriggerHolder.value = triggerAuthorization
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        when (val state = uiState) {
-            is DriveBackupUiState.Authorizing -> {
-                ProgressCard(
-                    title = "Authorizing Google Drive…",
-                    progress = null,
-                    onCancel = {
-                        activeJob?.cancel()
-                        uiState = DriveBackupUiState.Cancelled("Google Drive authorization was cancelled.")
-                    }
-                )
-            }
-
-            is DriveBackupUiState.Syncing -> {
-                ProgressCard(
-                    title = state.message,
-                    progress = state.progress,
-                    onCancel = {
-                        activeJob?.cancel()
-                    }
-                )
-            }
-
-            else -> {
-                val buttonLabel = if (state is DriveBackupUiState.Succeeded) {
-                    "Update Google Drive backup"
-                } else {
-                    "Back up to Google Drive"
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Back up this conversation?") },
+        text = { Text("Send audio, metadata and available notes to a Cadence folder on Google Drive. " +
+            "This one-way backup updates app-created files, does not encrypt them separately, and never deletes Drive copies.") },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } },
+        confirmButton = {
+            Button(onClick = {
+                confirm = false
+                perform {
+                    message = "Connecting to Drive…"
+                    val request = AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(DRIVE_FILE_SCOPE))).build()
+                    val result = auth.authorize(request).await()
+                    if (result.hasResolution()) {
+                        val intent = requireNotNull(result.pendingIntent)
+                        authorize.launch(IntentSenderRequest.Builder(intent.intentSender).build())
+                        awaitingConsent = true
+                    } else upload(result.accessToken)
                 }
-                OutlinedButton(
-                    onClick = { showDisclosure = true },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudUpload,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = buttonLabel,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                when (state) {
-                    is DriveBackupUiState.Succeeded -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = CadenceMint,
-                            contentColor = CadenceInk
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CloudDone,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "Backed up to Google Drive",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = state.summary.formatSummary(),
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    is DriveBackupUiState.Cancelled -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ) {
-                            Text(
-                                text = state.message,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                            )
-                        }
-                    }
-
-                    is DriveBackupUiState.Failed -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(1.dp, CadenceCoral),
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.Top,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .size(18.dp)
-                                )
-                                Text(
-                                    text = state.message,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                            }
-                        }
-                    }
-
-                    else -> Unit
-                }
-            }
+            }) { Text("Back up now") }
         }
-    }
-
-    if (showDisclosure) {
-        AlertDialog(
-            onDismissRequest = { showDisclosure = false },
-            title = {
-                Text(
-                    text = "Back up note to Google Drive?",
-                    fontWeight = FontWeight.SemiBold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Cadence will upload a one-way copy of this note's files " +
-                            "(audio, metadata, transcript, summary, and action items) to a " +
-                            "Cadence folder in your Google Drive.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "Google Drive access uses the drive.file permission: Cadence " +
-                            "can only access folders and files it creates, updates changed files " +
-                            "in place, and never deletes remote files.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (currentNote.busy) {
-                        Text(
-                            text = "Note: Processing is currently running; backup will include " +
-                                "the files already saved on this device.",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showDisclosure = false
-                        triggerAuthorization(false)
-                    }
-                ) {
-                    Text("Back up now")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDisclosure = false }) {
-                    Text("Cancel")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun ProgressCard(
-    title: String,
-    progress: Float?,
-    onCancel: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        contentColor = MaterialTheme.colorScheme.onSurface
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onCancel) {
-                    Text("Cancel")
-                }
-            }
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                )
-            }
-        }
-    }
+    )
 }
 
 private suspend fun clearCachedToken(authClient: AuthorizationClient, token: String) {
@@ -591,7 +239,7 @@ private suspend fun backupNoteToDrive(
 
     currentCoroutineContext().ensureActive()
     onProgress("Checking existing backed-up files…", null)
-    val remoteFiles = listNoteFiles(accessToken, noteFolderId)
+    val remoteFiles = listNoteFiles(accessToken, noteFolderId, note.id)
 
     val totalBytes = files.sumOf { it.file.length().coerceAtLeast(1L) }.coerceAtLeast(1L)
     var completedBytes = 0L
@@ -664,6 +312,7 @@ private fun collectLocalBackupFiles(context: Context, note: Note): List<LocalBac
             collected.add(LocalBackupFile(name, note.audio, mimeType))
         }
     }
+    check(collected.any { it.fileName == "audio.aac" } && collected.any { it.fileName == "metadata.json" })
     return collected
 }
 
@@ -752,16 +401,17 @@ private suspend fun queryFolders(token: String, query: String): List<RemoteDrive
     return parseDriveFilesArray(json.optJSONArray("files"))
 }
 
-private suspend fun listNoteFiles(token: String, noteFolderId: String): Map<String, RemoteDriveFile> {
+private suspend fun listNoteFiles(token: String, noteFolderId: String, noteId: String): Map<String, RemoteDriveFile> {
     val safeParent = escapeQueryValue(noteFolderId)
-    val query = "'$safeParent' in parents and trashed = false and mimeType != '$FOLDER_MIME_TYPE'"
+    val query = "'$safeParent' in parents and trashed = false and mimeType != '$FOLDER_MIME_TYPE' " +
+        "and appProperties has { key='$PROP_NOTE_ID' and value='${escapeQueryValue(noteId)}' }"
     val result = linkedMapOf<String, RemoteDriveFile>()
     var pageToken: String? = null
     do {
         currentCoroutineContext().ensureActive()
         val pagePart = pageToken?.let { "&pageToken=${urlEncode(it)}" }.orEmpty()
         val url = "$DRIVE_FILES_URL?spaces=drive&pageSize=100" +
-            "&fields=${urlEncode("nextPageToken,files(id,name,appProperties)")}" +
+            "&fields=${urlEncode("nextPageToken,files(id,name,appProperties,sha256Checksum)")}" +
             "&q=${urlEncode(query)}$pagePart"
         val json = executeJsonRequest(
             url = url,
@@ -792,7 +442,7 @@ private fun parseDriveFilesArray(array: JSONArray?): List<RemoteDriveFile> {
                 id = id,
                 name = name,
                 fileNameKey = props?.let { nonBlankJsonString(it, PROP_FILE_NAME) },
-                sha256 = props?.let { nonBlankJsonString(it, PROP_SHA256) }
+                sha256 = nonBlankJsonString(obj, "sha256Checksum")
             )
         )
     }
@@ -941,7 +591,7 @@ private suspend fun uploadResumable(
             val endInclusive = offset + chunkSize - 1L
             val conn = (URL(sessionUri).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-        connectTimeout = CONNECT_TIMEOUT_MS
+                connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "PUT"
                 setRequestProperty("Authorization", "Bearer $token")
@@ -1133,12 +783,6 @@ private fun escapeQueryValue(value: String): String =
 
 private fun urlEncode(value: String): String =
     URLEncoder.encode(value, StandardCharsets.UTF_8.name())
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
-}
 
 private fun mapAuthException(e: ApiException): String {
     return when (e.statusCode) {

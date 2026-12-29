@@ -34,7 +34,8 @@ internal fun File.writeSynced(value: String) {
 }
 
 private fun File.syncDirectory() {
-    val fd = Os.open(absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+    check(isDirectory)
+    val fd = Os.open(absolutePath, OsConstants.O_RDONLY, 0)
     try { Os.fsync(fd) } finally { Os.close(fd) }
 }
 
