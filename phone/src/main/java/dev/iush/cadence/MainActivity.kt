@@ -76,7 +76,7 @@ internal enum class UiJob(val label: String) {
 
 // Keep file operations alive across rotation without retaining the Activity or persisting input.
 internal class PhoneUiModel(application: Application) : AndroidViewModel(application) {
-    private val app: Context = application
+    private val app: Application get() = getApplication()
     private val notices = Channel<String>(Channel.CONFLATED)
     val messages = notices.receiveAsFlow()
     var options by mutableStateOf<ProcessingOptions?>(null)

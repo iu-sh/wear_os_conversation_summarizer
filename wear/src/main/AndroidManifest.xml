@@ -9,6 +9,7 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/no_extraction"
         android:icon="@drawable/ic_cadence"
         android:label="@string/watch_app_name"
         android:theme="@style/WatchTheme">

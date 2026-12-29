@@ -1,13 +1,15 @@
 package dev.iush.cadence
 
 import android.Manifest
-import android.app.Activity
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.text.format.DateFormat
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,7 +19,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private enum class Page { HOME, CONSENT, PAST, REVIEW, DELETE }
     private val prefs by lazy { getSharedPreferences("capture", MODE_PRIVATE) }
     private val scope = MainScope()
@@ -36,9 +38,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { goBack() }
-        }
+        onBackPressedDispatcher.addCallback(this) { goBack() }
         if (savedInstanceState == null) acceptLaunch(intent)
         else requesting = savedInstanceState.getBoolean("requesting")
     }
@@ -111,9 +111,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
-    override fun onBackPressed() = goBack()
-
     private fun goBack() {
         wantsRecord = false
         when (page) {
@@ -156,15 +153,14 @@ class MainActivity : Activity() {
         }
         if (missing.isNotEmpty()) {
             requesting = true
-            requestPermissions(missing.toTypedArray(), 1)
+            permissions.launch(missing.toTypedArray())
         } else {
             RecordingService.start(this)
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != 1 || !requesting) return
+    private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (!requesting) return@registerForActivityResult
         requesting = false
         if (allowed(Manifest.permission.RECORD_AUDIO)) requestCapture()
         else navigate(Page.HOME, R.string.mic_required)
