@@ -28,3 +28,11 @@ Use two nearby speakers, then repeat across a table and with background noise:
 ## Portability
 
 Export ZIP and inspect the expected files without sharing private content. Test Drive authorization refusal, missing OAuth registration, successful backup, interrupted upload and repeat backup. Confirm no duplicates or key leakage and no automatic deletion on Drive. Verify readability outside Cadence **before** removing the test build.
+
+## Calendar handoff and accessibility
+
+1. Use fictional tasks: “I'll send the draft by Friday. Please review the samples on Monday at 10 am.” Check the two calendar controls independently. Open one, edit the title and cancel. Verify no event was saved.
+2. Confirm a date-only task is offered as all-day. Check a timed event, an undated task, an ambiguous time, a timezone change and a past date. Uncheck the timing and verify the calendar editor does not receive the suggested times. Use a disposable calendar and confirm there is no transcript, audio or invitee list.
+3. Check an older conversation with no AI actions: suggestions should be labeled and the saved AI output unchanged. Try a factual transcript, negated requests, and an unavailable calendar editor.
+4. Check large fonts, TalkBack, playback controls, date grouping, search, the Notes/Transcript switch, and watch Tile targets with a small round display. Confirm Stop remains reachable.
+5. Reproduce the sample gallery with `gradle -PcadenceGallery :phone:testDebugUnitTest --tests dev.iush.cadence.GalleryTest`. Use only the test-generated images in public docs. Never capture a personal device for the gallery.
