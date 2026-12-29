@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -22,8 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,24 +51,28 @@ private const val LOCAL_NOTICE = "Transcribe and summarize on this phone without
 @Composable
 private fun ModeChoice(mode: Mode, active: Boolean, ready: Boolean, enabled: Boolean, choose: () -> Unit) {
     Surface(
-        onClick = choose, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().semantics { selected = active; role = Role.RadioButton },
         color = if (active) Mint.copy(alpha = .09f) else Panel,
-        border = if (active) BorderStroke(1.dp, Mint.copy(alpha = .68f)) else null,
-        shape = RoundedCornerShape(18.dp)
+        border = if (active) BorderStroke(1.dp, Mint.copy(alpha = .6f)) else null,
+        shape = RoundedCornerShape(22.dp)
     ) {
-        Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            RadioButton(selected = active, onClick = null, enabled = enabled)
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(mode.label, fontWeight = FontWeight.SemiBold, color = if (active) Mint else Paper)
-                Text(when (mode) {
-                    Mode.MANUAL -> "Save each recording. Choose AI later, one recording at a time."
-                    Mode.GEMMA -> LOCAL_NOTICE
-                    Mode.GEMINI -> CLOUD_NOTICE
-                }, color = Muted, style = MaterialTheme.typography.bodyMedium)
-                if (!ready) Text(if (mode == Mode.GEMMA) "Model required" else "API key required",
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelLarge)
+        Column(
+            Modifier.fillMaxWidth().selectable(selected = active, enabled = enabled,
+                role = Role.RadioButton, onClick = choose).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(mode.label, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold, color = if (active) Mint else Paper)
+                RadioButton(selected = active, onClick = null, enabled = enabled,
+                    colors = RadioButtonDefaults.colors(selectedColor = Mint, unselectedColor = Muted))
             }
+            Text(when (mode) {
+                Mode.MANUAL -> "Save the audio. You can create notes later, one recording at a time."
+                Mode.GEMMA -> LOCAL_NOTICE
+                Mode.GEMINI -> CLOUD_NOTICE
+            }, color = Muted, style = MaterialTheme.typography.bodyMedium, lineHeight = 21.sp)
+            if (!ready) Text(if (mode == Mode.GEMMA) "Model required" else "API key required",
+                color = Paper, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -111,37 +116,41 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
         }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
-                .padding(top = 8.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(top = 12.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("New recordings", fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium)
+            Text("New recordings", Modifier.semantics { heading() }, color = Paper,
+                fontSize = 32.sp, lineHeight = 38.sp, letterSpacing = (-.9).sp, fontWeight = FontWeight.Medium)
             Text("Automatic notes start at 60 seconds. Shorter recordings are saved as audio only. You can still create notes manually.",
-                color = Muted, style = MaterialTheme.typography.bodyMedium)
-            for (mode in listOf(Mode.MANUAL, Mode.GEMMA, Mode.GEMINI)) {
-                ModeChoice(mode, mode == options.mode, options.ready(mode), enabled) {
-                    when {
-                        mode == Mode.GEMMA && !options.model -> dialog = SetupDialog.NEED_MODEL
-                        mode == Mode.GEMINI && !options.key -> dialog = SetupDialog.NEED_KEY
-                        mode == options.mode -> Unit
-                        mode == Mode.MANUAL -> setMode(mode)
-                        mode == Mode.GEMMA -> dialog = SetupDialog.ENABLE_LOCAL
-                        else -> dialog = SetupDialog.ENABLE_CLOUD
+                modifier = Modifier.padding(bottom = 8.dp), color = Muted, lineHeight = 23.sp,
+                style = MaterialTheme.typography.bodyLarge)
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (mode in listOf(Mode.MANUAL, Mode.GEMMA, Mode.GEMINI)) {
+                    ModeChoice(mode, mode == options.mode, options.ready(mode), enabled) {
+                        when {
+                            mode == Mode.GEMMA && !options.model -> dialog = SetupDialog.NEED_MODEL
+                            mode == Mode.GEMINI && !options.key -> dialog = SetupDialog.NEED_KEY
+                            mode == options.mode -> Unit
+                            mode == Mode.MANUAL -> setMode(mode)
+                            mode == Mode.GEMMA -> dialog = SetupDialog.ENABLE_LOCAL
+                            else -> dialog = SetupDialog.ENABLE_CLOUD
+                        }
                     }
                 }
             }
             SectionHeading("Gemma model")
             Text(if (options.model) "Installed on this phone" else "No local model installed",
-                color = if (options.model) Mint else Paper)
-            Text("Choose a compatible audio-capable Gemma .litertlm file. Cadence copies it into private storage. Keep the app open during import.",
-                style = MaterialTheme.typography.bodyMedium, color = Muted)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(enabled = enabled, onClick = {
+                style = MaterialTheme.typography.labelLarge, color = if (options.model) Mint else Muted)
+            Text("Choose a compatible Gemma .litertlm file that supports audio. Cadence copies it into private storage. Keep the app open during import.",
+                style = MaterialTheme.typography.bodyMedium, lineHeight = 21.sp, color = Muted)
+            SetupActions(
+                label = if (options.model) "Replace model" else "Import model",
+                enabled = enabled, onAction = {
                     if (options.model) dialog = SetupDialog.REPLACE_MODEL else chooseModel()
-                }) { Text(if (options.model) "Replace model" else "Import model") }
-                if (options.model) TextButton(enabled = enabled, onClick = { dialog = SetupDialog.REMOVE_MODEL }) {
-                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                }
-            }
+                },
+                removeLabel = if (options.model) "Remove" else null,
+                onRemove = { dialog = SetupDialog.REMOVE_MODEL }
+            )
             SectionHeading("Gemini API key")
             KeyEditor(options.key, enabled, onClear = { dialog = SetupDialog.CLEAR_KEY }) { value ->
                 model.run(UiJob.KEY, "Couldn't save the key. Re-enter it and try again.", "API key saved") {
@@ -150,7 +159,7 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
             }
             SectionHeading("Consent & transfer")
             Text("Get consent before recording or sharing. Watch recordings reach this phone through the Wear Data Layer, which may relay them via Google even in audio-only or on-device mode. This is separate from sending content to Gemini for analysis or choosing a Drive backup.",
-                color = Muted, style = MaterialTheme.typography.bodyMedium)
+                color = Muted, lineHeight = 22.sp, style = MaterialTheme.typography.bodyMedium)
         }
     }
     dialog?.let { pending ->
@@ -164,7 +173,8 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
             SetupDialog.NEED_KEY -> Triple("Set up Gemini", "Save a key under Gemini API key below, then select Gemini to enable automatic cloud processing.", "OK")
         }
         AlertDialog(
-            onDismissRequest = { dialog = null }, title = { Text(title) }, text = { Text(body) },
+            onDismissRequest = { dialog = null }, title = { Text(title) },
+            text = { Text(body, Modifier.verticalScroll(rememberScrollState())) },
             dismissButton = {
                 if (pending != SetupDialog.NEED_KEY && pending != SetupDialog.NEED_MODEL)
                     TextButton(onClick = { dialog = null }) { Text("Cancel") }
@@ -192,19 +202,42 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
 
 @Composable
 private fun SectionHeading(text: String) {
-    HorizontalDivider(Modifier.padding(vertical = 12.dp))
-    Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+    HorizontalDivider(Modifier.padding(vertical = 14.dp), color = Muted.copy(alpha = .2f))
+    Text(text, Modifier.semantics { heading() }, color = Paper, letterSpacing = (-.4).sp,
+        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SetupActions(
+    label: String, enabled: Boolean, onAction: () -> Unit,
+    removeLabel: String?, onRemove: () -> Unit, canSave: Boolean = true
+) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(enabled = enabled && canSave, onClick = onAction,
+            colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink)) {
+            Text(label)
+        }
+        if (removeLabel != null) {
+            TextButton(enabled = enabled, onClick = onRemove,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                Text(removeLabel)
+            }
+        }
+    }
 }
 
 @Composable
 private fun KeyEditor(saved: Boolean, enabled: Boolean, onClear: () -> Unit, onSave: (String) -> Unit) {
     var input by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
-    if (saved) Text("Key saved on this phone", color = Mint)
+    if (saved) Text("Key saved on this phone", style = MaterialTheme.typography.labelLarge, color = Mint)
     OutlinedTextField(
         value = input, onValueChange = { input = it }, singleLine = true, enabled = enabled,
         label = { Text(if (saved) "New API key" else "API key") },
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Mint, focusedLabelColor = Mint,
+            unfocusedBorderColor = Muted.copy(alpha = .5f), unfocusedLabelColor = Muted, cursorColor = Mint),
         visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         trailingIcon = {
@@ -214,16 +247,17 @@ private fun KeyEditor(saved: Boolean, enabled: Boolean, onClear: () -> Unit, onS
             }
         }
     )
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(enabled = enabled && input.isNotBlank(), onClick = {
+    SetupActions(
+        label = if (saved) "Replace key" else "Save key",
+        enabled = enabled, canSave = input.isNotBlank(),
+        onAction = {
             onSave(input.trim())
             input = ""
             visible = false
-        }) { Text(if (saved) "Replace key" else "Save key") }
-        if (saved) TextButton(enabled = enabled, onClick = { input = ""; visible = false; onClear() }) {
-            Text("Clear key", color = MaterialTheme.colorScheme.error)
-        }
-    }
+        },
+        removeLabel = if (saved) "Clear key" else null,
+        onRemove = { input = ""; visible = false; onClear() }
+    )
 }
 
 @Composable
@@ -238,8 +272,12 @@ internal fun ProcessNoteDialog(note: Note, model: PhoneUiModel, close: () -> Uni
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Choose once for this recording. Analysis starts from the beginning and can replace existing text. Your automatic setting won’t change.")
-                for (candidate in listOf(Mode.GEMMA, Mode.GEMINI)) {
-                    ModeChoice(candidate, candidate == choice, options?.ready(candidate) == true, !note.busy) { choice = candidate }
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (candidate in listOf(Mode.GEMMA, Mode.GEMINI)) {
+                        ModeChoice(candidate, candidate == choice, options?.ready(candidate) == true, !note.busy) {
+                            choice = candidate
+                        }
+                    }
                 }
             }
         },

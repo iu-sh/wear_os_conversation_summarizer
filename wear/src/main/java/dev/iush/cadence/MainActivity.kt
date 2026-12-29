@@ -244,7 +244,7 @@ class MainActivity : ComponentActivity() {
                 updating || state == Capture.Saving -> label(R.string.saving)
                 state == Capture.Starting -> label(R.string.starting)
                 state is Capture.Active -> {
-                    label(R.string.recording, 16, R.color.coral, bold = true)
+                    label(R.string.recording, 16, R.color.coral, bold = true, heading = true)
                     timer(state.base)
                     button(R.string.stop, primary = true) { RecordingService.stop() }
                     if (getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == false) {
@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity() {
                 button(R.string.past, narrow = true) { navigate(Page.PAST) }
             }
             Page.CONSENT -> {
-                label(R.string.consent_title, 17, bold = true)
+                label(R.string.consent_title, 17, bold = true, heading = true)
                 label(R.string.consent_details)
                 button(R.string.agree_record, primary = true) {
                     prefs.edit().putBoolean("consent", true).apply()
@@ -288,10 +288,9 @@ class MainActivity : ComponentActivity() {
                 button(R.string.cancel) { goBack() }
             }
             Page.PAST -> {
-                label(R.string.past, 20, bold = true)
+                label(R.string.past, 20, bold = true, heading = true)
                 for (audio in partials) {
-                    label(time(audio.started))
-                    button(R.string.interrupted) {
+                    historyItem(time(audio.started), R.string.interrupted, R.color.coral) {
                         selected = audio
                         navigate(Page.REVIEW)
                     }
@@ -301,15 +300,15 @@ class MainActivity : ComponentActivity() {
                     button(R.string.retry) { enqueueSync(retry = true) }
                 }
                 for (entry in entries) {
-                    label(time(entry.started), 16, bold = true)
-                    if (entry.delivered) label(R.string.delivered, 14, R.color.mint)
-                    else label(R.string.pending, 14, R.color.muted)
+                    val stamp = time(entry.started)
+                    if (entry.delivered) historyItem(stamp, R.string.delivered, R.color.mint)
+                    else historyItem(stamp, R.string.pending, R.color.muted)
                 }
                 button(R.string.back, narrow = true) { goBack() }
             }
             Page.REVIEW, Page.DELETE -> {
                 val audio = selected ?: return
-                label(time(audio.started), 16, bold = true)
+                label(time(audio.started), 16, bold = true, heading = true)
                 if (page == Page.DELETE) {
                     label(R.string.discard_question)
                     button(R.string.delete_audio, primary = true) { updatePartial(audio, delete = true) }

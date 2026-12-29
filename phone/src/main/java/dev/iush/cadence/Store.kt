@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 data class Note(
     val id: String, val started: Long, val title: String, val status: String,
     val transcript: String, val summary: String, val actions: List<String>,
-    val audio: File, val busy: Boolean, val source: String
+    val audio: File, val busy: Boolean, val source: String, val durationMs: Long? = null
 )
 
 internal fun File.writeSynced(value: String) {
@@ -82,7 +82,8 @@ object Store {
         fun body(name: String) = if (full) File(content, "$name.txt").takeIf { it.isFile }?.readText().orEmpty() else ""
         return Note(dir.name, m.getLong("started"), m.getString("title"), m.getString("status"),
             body("transcript"), body("summary"), body("actions").lines().filter(String::isNotBlank),
-            File(dir, "audio.aac"), m.optBoolean("busy"), m.optString("source"))
+            File(dir, "audio.aac"), m.optBoolean("busy"), m.optString("source"),
+            m.optLong("durationMs", -1L).takeIf { it > 0 })
     }
     @Synchronized fun list(context: Context) = root(context).listFiles().orEmpty()
         .filter { it.isDirectory && !it.name.startsWith('.') }

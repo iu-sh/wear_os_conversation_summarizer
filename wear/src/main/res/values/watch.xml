@@ -2,15 +2,15 @@
 <resources>
     <style name="WatchTheme" parent="@android:style/Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
-        <item name="android:colorAccent">@color/coral</item>
+        <item name="android:colorAccent">@color/mint</item>
         <item name="android:windowSwipeToDismiss">true</item>
     </style>
-    <color name="ink">#0C0E0F</color>
-    <color name="paper">#FFF8ED</color>
+    <color name="ink">#100F0F</color>
+    <color name="paper">#FAF5EC</color>
     <color name="coral">#FF684F</color>
     <color name="mint">#8DE2C4</color>
-    <color name="slate">#262B2E</color>
-    <color name="muted">#BFC6C7</color>
+    <color name="slate">#201E1D</color>
+    <color name="muted">#C3BBB3</color>
 
     <string name="watch_app_name">Cadence</string>
     <string name="tile_description">Record a conversation or check past recordings.</string>

@@ -49,19 +49,20 @@ class CadenceTile : TileService() {
     override fun onTileRequest(requestParams: RequestBuilders.TileRequest): ListenableFuture<Tile> {
         val device = requestParams.deviceConfiguration
         val size = minOf(device.screenWidthDp, device.screenHeightDp).coerceIn(160, 240).toFloat()
+        val face = WatchFaceLayout(size)
         val wave = Layout.Row.Builder().setVerticalAlignment(Layout.VERTICAL_ALIGN_CENTER)
-        for (height in listOf(6f, 16f, 24f, 12f, 6f)) {
-            wave.addContent(Layout.Box.Builder().setWidth(dp(3f)).setHeight(dp(height))
-                .setModifiers(Mod.Modifiers.Builder().setBackground(background(R.color.coral, 1.5f)).build())
+        face.bars.forEachIndexed { index, height ->
+            if (index > 0) wave.addContent(Layout.Spacer.Builder().setWidth(dp(face.barGap)).build())
+            wave.addContent(Layout.Box.Builder().setWidth(dp(face.barWidth)).setHeight(dp(height))
+                .setModifiers(Mod.Modifiers.Builder().setBackground(background(R.color.coral, face.barWidth / 2)).build())
                 .build())
-            wave.addContent(Layout.Spacer.Builder().setWidth(dp(3f)).build())
         }
-        val gap = Layout.Spacer.Builder().setHeight(dp(size * 0.04f)).build()
         val controls = Layout.Column.Builder().setHorizontalAlignment(Layout.HORIZONTAL_ALIGN_CENTER)
-            .addContent(wave.build()).addContent(gap)
-            .addContent(button(true, size * 0.71f, size * 0.29f))
-            .addContent(gap)
-            .addContent(button(false, size * 0.52f, 48f)).build()
+            .addContent(wave.build())
+            .addContent(Layout.Spacer.Builder().setHeight(dp(face.waveGap)).build())
+            .addContent(button(true, face.recordWidth, face.recordHeight))
+            .addContent(Layout.Spacer.Builder().setHeight(dp(face.buttonGap)).build())
+            .addContent(button(false, face.pastWidth, face.pastHeight)).build()
         val root = Layout.Box.Builder().setWidth(expand()).setHeight(expand())
             .setVerticalAlignment(Layout.VERTICAL_ALIGN_CENTER)
             .setHorizontalAlignment(Layout.HORIZONTAL_ALIGN_CENTER)
@@ -85,11 +86,18 @@ class CadenceTile : TileService() {
             .setSemantics(Mod.Semantics.Builder().setRole(Mod.SEMANTICS_ROLE_BUTTON)
                 .setContentDescription(label).build())
             .setBackground(background(if (record) R.color.coral else R.color.slate, height / 2)).build()
-        val font = Layout.FontStyle.Builder().setSize(sp(if (record) 20f else 16f))
+        val font = Layout.FontStyle.Builder().setSize(sp(if (record) 20f else 17f))
             .setWeight(Layout.FONT_WEIGHT_BOLD).setColor(argb(getColor(if (record) R.color.ink else R.color.paper))).build()
+        val content = Layout.Row.Builder().setVerticalAlignment(Layout.VERTICAL_ALIGN_CENTER)
+        if (record) {
+            content.addContent(Layout.Box.Builder().setWidth(dp(11f)).setHeight(dp(11f))
+                .setModifiers(Mod.Modifiers.Builder().setBackground(background(R.color.ink, 5.5f)).build()).build())
+            content.addContent(Layout.Spacer.Builder().setWidth(dp(7f)).build())
+        }
+        content.addContent(Layout.Text.Builder().setText(label).setFontStyle(font).build())
         return Layout.Box.Builder().setWidth(dp(width)).setHeight(dp(height))
             .setHorizontalAlignment(Layout.HORIZONTAL_ALIGN_CENTER).setVerticalAlignment(Layout.VERTICAL_ALIGN_CENTER)
-            .setModifiers(modifiers).addContent(Layout.Text.Builder().setText(label).setFontStyle(font).build()).build()
+            .setModifiers(modifiers).addContent(content.build()).build()
     }
 
     override fun onTileResourcesRequest(requestParams: RequestBuilders.ResourcesRequest): ListenableFuture<ResourceBuilders.Resources> =

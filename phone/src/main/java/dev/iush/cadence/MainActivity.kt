@@ -56,7 +56,7 @@ internal val Coral = Color(0xFFFF684F)
 internal val Mint = Color(0xFF8DE2C4)
 internal val Panel = Color(0xFF201E1D)
 internal val Rule = Color(0xFF423E39)
-private val CadenceColors = darkColorScheme(
+internal val CadenceColors = darkColorScheme(
     background = Ink, onBackground = Paper, surface = Ink, onSurface = Paper,
     surfaceVariant = Panel, onSurfaceVariant = Muted, surfaceContainerHigh = Panel,
     primary = Mint, onPrimary = Ink, primaryContainer = Color(0xFF263D36),
@@ -137,7 +137,7 @@ internal class PhoneUiModel(application: Application) : AndroidViewModel(applica
 }
 
 @Composable
-private fun Cadence(model: PhoneUiModel) {
+internal fun Cadence(model: PhoneUiModel) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var settings by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }

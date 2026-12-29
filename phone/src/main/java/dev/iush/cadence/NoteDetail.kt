@@ -8,6 +8,10 @@ import android.os.PersistableBundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.draw.clip
+import java.time.ZoneId
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +39,10 @@ import java.util.Date
 internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: () -> Unit, onSettings: () -> Unit) {
     val context = LocalContext.current
     var current by remember { mutableStateOf<Note?>(null) }
+    var tasks by remember(id) { mutableStateOf(emptyList<CalendarTask>()) }
+    var draft by remember(id) { mutableStateOf<CalendarTask?>(null) }
+    var showTranscript by rememberSaveable(id) { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -49,7 +57,16 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
         failed = false
         try {
             val result = withContext(Dispatchers.IO) { Store.get(context, id) }
-            if (result == null) back() else current = result
+            if (result == null) back() else {
+                val detected = if (result.busy) emptyList() else withContext(Dispatchers.Default) {
+                    // Bad date hints must not make the audio or original notes inaccessible.
+                    try { calendarTasks(result) } catch (_: IllegalArgumentException) {
+                        result.actions.map { CalendarTask(it, null, null, false) }
+                    }
+                }
+                current = result
+                tasks = detected
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) { failed = true }
@@ -69,10 +86,21 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
     val note = current
     val enabled = model.running == null
     Column(Modifier.fillMaxSize()) {
-        PageBar("Recording", back) {
-            IconButton(onClick = onSettings) { Icon(Icons.Rounded.Settings, "Settings") }
-            IconButton(onClick = { deleting = true }, enabled = enabled && note != null) {
-                Icon(Icons.Rounded.DeleteOutline, "Delete recording")
+        PageBar("Conversation", back) {
+            IconButton(enabled = enabled && note != null && !note.busy, onClick = { exporting = true }) {
+                Icon(Icons.Rounded.IosShare, "Export or back up")
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, "More options") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    if (note != null && note.summary.isNotBlank()) {
+                        DropdownMenuItem(text = { Text("Process again") }, enabled = enabled && !note.busy,
+                            onClick = { menu = false; processing = true })
+                    }
+                    DropdownMenuItem(text = { Text("Settings") }, onClick = { menu = false; onSettings() })
+                    DropdownMenuItem(text = { Text("Delete recording", color = MaterialTheme.colorScheme.error) },
+                        enabled = enabled && note != null, onClick = { menu = false; deleting = true })
+                }
             }
         }
         if (note == null || failed) {
@@ -82,39 +110,50 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
         val stamp = DateFormat.getDateInstance(DateFormat.LONG).format(Date(note.started)) + "  ·  " +
             android.text.format.DateFormat.getTimeFormat(context).format(Date(note.started))
         val transcript = remember(note.transcript) { transcriptBlocks(note.transcript) }
+        val completed = note.summary.isNotBlank()
+        val hasText = note.transcript.isNotBlank()
+        val reading = hasText && showTranscript
+        val notesScroll = rememberLazyListState()
+        val transcriptScroll = rememberLazyListState()
         LazyColumn(
+            state = if (reading) transcriptScroll else notesScroll,
             modifier = Modifier.fillMaxWidth().weight(1f),
-            contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 32.dp)
         ) {
             item("title") {
                 Text(stamp, color = Muted, style = MaterialTheme.typography.labelLarge)
-                Text(note.title.ifBlank { "Recording" }, Modifier.padding(top = 8.dp, bottom = 20.dp),
-                    fontSize = 32.sp, lineHeight = 37.sp, letterSpacing = (-.8).sp, fontWeight = FontWeight.Medium)
+                Text(note.title.ifBlank { "Recording" }, Modifier.padding(top = 6.dp, bottom = 12.dp),
+                    fontSize = 33.sp, lineHeight = 38.sp, letterSpacing = (-.9).sp, fontWeight = FontWeight.SemiBold)
+                if (completed) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Icon(Icons.Rounded.GraphicEq, null, Modifier.size(19.dp), tint = Coral)
+                        Text(when (note.source) {
+                            "Gemma" -> "Gemma  ·  On device"
+                            "Gemini" -> "Gemini  ·  Cloud"
+                            else -> "Conversation notes"
+                        }, color = Muted, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
             }
-            item("status") {
-                Surface(shape = RoundedCornerShape(20.dp), color = Panel, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!completed || note.busy || note.status != "Ready") item("status") {
+                Surface(shape = RoundedCornerShape(22.dp), color = Panel,
+                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (note.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(note.status, fontWeight = FontWeight.Medium)
                         if (note.busy) {
                             TextButton(enabled = enabled, onClick = {
                                 model.run(UiJob.STOP, "Couldn't stop processing. Try again.") { Store.stop(it, id) }
                             }) { Text("Stop processing") }
-                            Text("Stops further processing. Data already sent to Gemini can’t be recalled.",
-                                color = Muted, style = MaterialTheme.typography.bodySmall)
+                            Text("Data already sent to Gemini can’t be recalled.", color = Muted,
+                                style = MaterialTheme.typography.bodySmall)
                         } else {
-                            if (note.source.isNotBlank()) Text(
-                                when (note.source) {
-                                    "Gemma" -> "Gemma · On this phone"
-                                    "Gemini" -> "Gemini · Cloud"
-                                    else -> note.source
-                                }, color = Muted, style = MaterialTheme.typography.bodyMedium
-                            )
+                            if (note.status == SHORT_AUDIO) Text("Your audio is saved. Automatic notes start at one minute.",
+                                color = Muted, style = MaterialTheme.typography.bodyMedium)
                             Button(onClick = { processing = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                                 Text(when (note.status) {
                                     SHORT_AUDIO -> "Create notes anyway"
                                     "Saved on phone", UNKNOWN_AUDIO -> "Create notes"
-                                    "Ready" -> "Process again"
                                     else -> "Retry processing"
                                 })
                             }
@@ -122,46 +161,58 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
                     }
                 }
             }
-            if (note.summary.isNotBlank() || note.actions.isNotEmpty()) {
-                item("actions") {
-                    if (note.actions.isEmpty()) {
-                        TextHeading("Action items")
-                        Text("No action items detected.", color = Muted)
-                    } else {
-                        TextHeading("Action items (${note.actions.size})") { copy(note.actions.joinToString("\n")) }
+            if (hasText) item("switch") {
+                Row(Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 6.dp)
+                    .clip(RoundedCornerShape(28.dp)).background(Panel).padding(4.dp)) {
+                    listOf("Notes", "Transcript").forEachIndexed { index, label ->
+                        val selected = reading == (index == 1)
+                        Surface(selected = selected, onClick = { showTranscript = index == 1 },
+                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp),
+                            color = if (selected) Mint else Panel, contentColor = if (selected) Ink else Muted) {
+                            Box(Modifier.heightIn(min = 46.dp).padding(8.dp), contentAlignment = Alignment.Center) {
+                                Text(label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
-                items(note.actions) { action ->
-                    Row(Modifier.padding(bottom = 10.dp)) {
-                        Text("•", modifier = Modifier.padding(end = 12.dp), color = Mint)
-                        SelectionContainer { Text(action, lineHeight = 24.sp) }
-                    }
-                }
             }
-            if (note.summary.isNotBlank()) item("summary") {
-                TextHeading("Summary") { copy(note.summary) }
-                SelectionContainer { Text(note.summary, lineHeight = 25.sp) }
-            }
-            item("copies") {
-                OutlinedButton(
-                    enabled = enabled && !note.busy, onClick = { exporting = true },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
-                ) {
-                    Icon(Icons.Rounded.FileDownload, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Export ZIP or back up to Drive")
-                }
-            }
-            if (note.transcript.isNotBlank()) {
+            if (reading) {
                 item("transcript") { TextHeading("Transcript") { copy(note.transcript) } }
                 items(transcript) { block ->
-                    SelectionContainer { Text(block, color = Muted, lineHeight = 25.sp, modifier = Modifier.padding(bottom = 10.dp)) }
+                    SelectionContainer { Text(block, lineHeight = 26.sp, modifier = Modifier.padding(bottom = 12.dp)) }
+                }
+            } else {
+                if (completed || tasks.isNotEmpty()) {
+                    item("actions") {
+                        if (tasks.isEmpty()) {
+                            TextHeading("Action items")
+                            Text("No action items detected.", color = Muted)
+                        } else {
+                            TextHeading("Action items (${tasks.size})") { copy(tasks.joinToString("\n") { it.text }) }
+                            if (tasks.first().suggested) Text("Suggested from your notes or transcript. Check before adding.",
+                                modifier = Modifier.padding(bottom = 12.dp), color = Muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    items(tasks) { task -> TaskCard(task) { draft = task } }
+                }
+                if (completed) item("summary") {
+                    TextHeading("Summary") { copy(note.summary) }
+                    SelectionContainer { Text(note.summary, lineHeight = 26.sp) }
+                }
+                if (completed || hasText) item("copies") {
+                    OutlinedButton(enabled = enabled && !note.busy, onClick = { exporting = true },
+                        modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                        Icon(Icons.Rounded.FileDownload, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Export ZIP or back up to Drive")
+                    }
                 }
             }
         }
         Playback(note.audio)
     }
     if (note == null) return
+    draft?.let { task -> CalendarDraft(task) { draft = null } }
     if (processing) ProcessNoteDialog(note, model, close = { processing = false }, settings = onSettings)
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false }, title = { Text("Delete recording?") },
@@ -200,8 +251,30 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
 }
 
 @Composable
+private fun TaskCard(task: CalendarTask, open: () -> Unit) {
+    Surface(color = Panel, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+        Row(Modifier.padding(start = 16.dp, end = 14.dp, top = 16.dp, bottom = 6.dp)) {
+            Icon(Icons.Rounded.TaskAlt, null, modifier = Modifier.size(21.dp), tint = Mint)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                SelectionContainer { Text(task.text, lineHeight = 23.sp, fontWeight = FontWeight.Medium) }
+                task.whenLabel(ZoneId.systemDefault())?.let { timing ->
+                    Text(timing, color = Muted, style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 5.dp))
+                }
+                TextButton(onClick = open, contentPadding = PaddingValues(vertical = 8.dp, horizontal = 0.dp)) {
+                    Icon(Icons.Rounded.Event, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add to calendar")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TextHeading(label: String, copy: (() -> Unit)? = null) {
-    HorizontalDivider(Modifier.padding(top = 18.dp, bottom = 8.dp))
+    Spacer(Modifier.height(12.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Medium)
         if (copy != null) IconButton(onClick = copy) { Icon(Icons.Rounded.ContentCopy, "Copy $label", Modifier.size(20.dp), tint = Mint) }

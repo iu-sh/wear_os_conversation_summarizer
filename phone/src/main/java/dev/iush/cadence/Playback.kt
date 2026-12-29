@@ -20,6 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -32,7 +34,7 @@ internal fun Playback(audio: File) {
     val context = LocalContext.current.applicationContext
     val session = remember(audio) { RecordingPlayer(context) }
     var savedPosition by rememberSaveable(audio.path) { mutableIntStateOf(0) }
-    var seek by remember { mutableStateOf<Float?>(null) }
+    var seek by remember(session) { mutableStateOf<Float?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(session, retry) {
         session.prepare(audio, savedPosition)
@@ -42,49 +44,63 @@ internal fun Playback(audio: File) {
             session.release()
         }
     }
-    LaunchedEffect(session.playing) {
+    LaunchedEffect(session, session.playing) {
         while (session.playing) {
             delay(250)
             session.tick()
         }
     }
-    Surface(color = Panel) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            when {
-                session.failed -> {
-                    Text("Audio unavailable", Modifier.weight(1f))
-                    TextButton(onClick = { retry++ }) { Text("Retry") }
-                }
-                !session.ready -> {
-                    CircularProgressIndicator(Modifier.padding(10.dp).size(24.dp), strokeWidth = 2.dp)
-                    Text("Opening audio…", color = Muted)
-                }
-                else -> {
-                    FilledIconButton(onClick = session::toggle, modifier = Modifier.size(52.dp)) {
-                        if (session.playing) Icon(Icons.Rounded.Pause, "Pause")
-                        else Icon(Icons.Rounded.PlayArrow, "Play")
+    Surface(color = Panel, contentColor = Paper) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 68.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                when {
+                    session.failed -> {
+                        Text("Audio unavailable", Modifier.weight(1f), fontWeight = FontWeight.Medium)
+                        TextButton(onClick = { retry++ }) { Text("Retry", color = Mint) }
                     }
-                    Column(Modifier.weight(1f)) {
-                        val position = seek?.toInt() ?: session.position
-                        if (session.duration > 0) {
-                            Slider(
-                                value = position.coerceIn(0, session.duration).toFloat(),
-                                valueRange = 0f..session.duration.toFloat(),
-                                onValueChange = { seek = it },
-                                onValueChangeFinished = { seek?.let { session.seekTo(it.toInt()) }; seek = null },
-                                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Playback position" }
-                            )
+                    !session.ready -> {
+                        CircularProgressIndicator(Modifier.padding(16.dp).size(24.dp), color = Mint, strokeWidth = 2.dp)
+                        Text("Opening audio…", color = Muted)
+                    }
+                    else -> {
+                        FilledIconButton(onClick = session::toggle, modifier = Modifier.size(56.dp),
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Mint, contentColor = Ink)) {
+                            if (session.playing) Icon(Icons.Rounded.Pause, "Pause", Modifier.size(30.dp))
+                            else Icon(Icons.Rounded.PlayArrow, "Play", Modifier.size(32.dp))
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(elapsed(position), style = MaterialTheme.typography.labelMedium)
-                            if (session.duration > 0) Text(elapsed(session.duration), color = Muted,
-                                style = MaterialTheme.typography.labelMedium)
+                        Column(Modifier.weight(1f)) {
+                            val duration = session.duration
+                            val position = seek?.toInt() ?: session.position
+                            val current = remember(position / 1000) { elapsed(position) }
+                            val total = remember(duration) { elapsed(duration) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(current, color = Mint, style = MaterialTheme.typography.labelLarge)
+                                if (duration > 0) Text(total, color = Muted, style = MaterialTheme.typography.labelLarge)
+                            }
+                            if (duration > 0) {
+                                Slider(
+                                    value = position.coerceIn(0, duration).toFloat(), valueRange = 0f..duration.toFloat(),
+                                    onValueChange = { seek = it },
+                                    onValueChangeFinished = {
+                                        seek?.let { session.seekTo(it.toInt()) }
+                                        seek = null
+                                    },
+                                    colors = SliderDefaults.colors(thumbColor = Mint, activeTrackColor = Mint,
+                                        inactiveTrackColor = Muted.copy(alpha = .32f)),
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        contentDescription = "Playback position"
+                                        stateDescription = "$current of $total"
+                                    }
+                                )
+                            }
                         }
-                        if (session.focusDenied) Text("Can't play while another app has audio focus.",
-                            style = MaterialTheme.typography.bodySmall, color = Muted)
                     }
                 }
+            }
+            if (session.ready && session.focusDenied) {
+                Text("Can't play while another app has audio focus.", Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium, color = Muted)
             }
         }
     }
