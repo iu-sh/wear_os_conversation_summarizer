@@ -1,0 +1,70 @@
+name: Prepare alpha signing key
+# Manual, one-time bootstrap. Only PUBLIC encryption keys are workflow inputs.
+# The runner never receives a repo administration token and cannot change secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      actions_public_key:
+        description: Base64 public key from the Actions secrets public-key endpoint
+        required: true
+        type: string
+      recovery_certificate:
+        description: Base64 of a PEM RSA public recovery certificate (NOT a private key)
+        required: true
+        type: string
+permissions: {}
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Generate a dedicated test key and seal it for two recipients
+        shell: bash
+        env:
+          ACTIONS_PUBLIC: ${{ inputs.actions_public_key }}
+          RECOVERY_CERT: ${{ inputs.recovery_certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          import base64, ctypes, ctypes.util, os, secrets, subprocess, tempfile
+          from pathlib import Path
+
+          # Use the same authenticated sealed-box primitive required by GitHub's REST API.
+          sodium = ctypes.CDLL(ctypes.util.find_library('sodium') or 'libsodium.so.23')
+          if sodium.sodium_init() < 0:
+              raise SystemExit('Could not initialize libsodium')
+          public = base64.b64decode(os.environ['ACTIONS_PUBLIC'], validate=True)
+          assert len(public) == sodium.crypto_box_publickeybytes()
+          recipient = base64.b64decode(os.environ['RECOVERY_CERT'], validate=True)
+          assert recipient.startswith(b'-----BEGIN CERTIFICATE-----')
+          out = Path('sealed')
+          out.mkdir(mode=0o700)
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as tmp:
+              store = Path(tmp, 'alpha.p12')
+              cert = Path(tmp, 'recovery.crt')
+              cert.write_bytes(recipient)
+              env = dict(os.environ, KS_PASS=secrets.token_hex(32))
+              def command(*args, data=None):
+                  return subprocess.run(args, input=data, env=env, check=True, stdout=subprocess.PIPE).stdout
+              command('keytool', '-genkeypair', '-noprompt', '-alias', 'cadence-alpha',
+                      '-storetype', 'PKCS12', '-keystore', str(store), '-storepass:env', 'KS_PASS',
+                      '-keyalg', 'RSA', '-keysize', '3072', '-validity', '10950', '-dname', 'CN=Cadence Alpha')
+              der = command('keytool', '-exportcert', '-keystore', str(store), '-alias', 'cadence-alpha',
+                            '-storepass:env', 'KS_PASS')
+              (out / 'signer.der').write_bytes(der)
+              payload = env['KS_PASS'].encode() + b':' + base64.b64encode(store.read_bytes())
+              sealed = ctypes.create_string_buffer(len(payload) + sodium.crypto_box_sealbytes())
+              if sodium.crypto_box_seal(sealed, payload, ctypes.c_ulonglong(len(payload)), public) != 0:
+                  raise SystemExit('Secret encryption failed')
+              (out / 'github.sealed').write_bytes(base64.b64encode(sealed.raw))
+              (out / 'recovery.p7m').write_bytes(command('openssl', 'smime', '-encrypt', '-binary',
+                  '-aes256', '-outform', 'DER', str(cert), data=payload))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sealed-alpha
+          path: sealed/
+          retention-days: 1
+          if-no-files-found: error

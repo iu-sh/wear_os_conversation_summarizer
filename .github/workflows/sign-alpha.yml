@@ -1,0 +1,74 @@
+name: Sign alpha pair
+# This job never checks out a working tree or executes project code with signing access.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Android workflow run ID from this repository's main branch
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  sign:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require a successful main build and verify the artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $SOURCE_RUN_ID =~ ^[0-9]+$ ]]
+          source="repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID"
+          gh api "$source" > run.json
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .head_repository.full_name == $repo and .head_branch == "main" and
+            .path == ".github/workflows/android.yml" and .conclusion == "success" and
+            (.event == "push" or .event == "workflow_dispatch")' run.json
+          gh api "$source/artifacts" | jq -e '[.artifacts[] | select(.name == "Cadence-pair" and (.expired | not))] | select(length == 1) | .[0]' > artifact.json
+          artifact_id=$(jq -er '.id' artifact.json)
+          digest=$(jq -er '.digest | select(startswith("sha256:"))' artifact.json)
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id/zip" > pair.zip
+          echo "${digest#sha256:}  pair.zip" | sha256sum --check
+          mkdir input signed
+          unzip -q pair.zip phone-debug.apk wear-debug.apk SHA256SUMS -d input
+          (cd input && sha256sum --check SHA256SUMS)
+          jq -r '"Android build: " + .html_url + " at " + .head_sha' run.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.head_sha' run.json > signed/SOURCE_COMMIT
+      - name: Sign APKs with the persistent alpha identity
+        env:
+          SIGNING_BUNDLE: ${{ secrets.CADENCE_ALPHA_SIGNING }}
+          EXPECTED_CERT: ${{ vars.CADENCE_ALPHA_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ $SIGNING_BUNDLE == *:* && $EXPECTED_CERT =~ ^[0-9a-f]{64}$ ]] || { echo 'Configure alpha signing first.'; exit 1; }
+          store=$(mktemp "$RUNNER_TEMP/alpha.XXXXXXXX")
+          trap 'rm -f "$store"' EXIT
+          export KS_PASS="${SIGNING_BUNDLE%%:*}"
+          echo "::add-mask::$KS_PASS"
+          printf '%s' "${SIGNING_BUNDLE#*:}" | base64 --decode > "$store"
+          unset SIGNING_BUNDLE
+          tool="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          for app in phone wear; do
+            apk="signed/$app-alpha.apk"
+            "$tool" sign --ks "$store" --ks-type PKCS12 --ks-key-alias cadence-alpha --ks-pass env:KS_PASS \
+              --v4-signing-enabled false --out "$apk" "input/$app-debug.apk"
+            "$tool" verify --print-certs "$apk" | grep 'certificate SHA-' > "$apk.cert"
+            grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" "$apk.cert"
+          done
+          diff signed/*.cert
+          cat signed/phone-alpha.apk.cert >> "$GITHUB_STEP_SUMMARY"
+          (cd signed && sha256sum *.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Cadence-alpha
+          path: signed/
+          retention-days: 14
+          if-no-files-found: error
