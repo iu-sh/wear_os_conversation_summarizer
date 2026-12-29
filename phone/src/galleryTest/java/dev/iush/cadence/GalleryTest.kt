@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import android.graphics.Canvas
 import android.view.View
+import android.os.Looper
+import org.robolectric.Shadows.shadowOf
+import java.time.Duration
 import org.robolectric.shadows.ShadowDialog
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -56,8 +59,8 @@ class GalleryTest {
     // Window PixelCopy waits for a hardware frame, which a JVM renderer cannot provide.
     // Draw the real Compose hierarchy and, when present, its modal window on a native canvas.
     private fun save(name: String, modal: Boolean = false) {
-        ui.waitForIdle()
-        val bitmap = ui.runOnIdle {
+        if (!modal) ui.waitForIdle()
+        val bitmap = ui.runOnUiThread {
             val root = checkNotNull(ui.activity.findViewById<View>(android.R.id.content))
             val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(image)
@@ -66,6 +69,7 @@ class GalleryTest {
                 val dialog = checkNotNull(ShadowDialog.getLatestDialog())
                 check(dialog.isShowing)
                 val view = checkNotNull(dialog.window).decorView
+                check(view.width > 0 && view.height > 0) { "No calendar dialog layout" }
                 canvas.drawColor(0x80000000.toInt())
                 canvas.translate((root.width - view.width) / 2f, (root.height - view.height) / 2f)
                 view.draw(canvas)
@@ -90,12 +94,18 @@ class GalleryTest {
         ui.onNodeWithText("Studio check-in").performClick()
         waitForText("Add to calendar")
         save("conversation")
-        ui.onAllNodesWithText("Add to calendar").onFirst().performClick()
-        waitForText("Open calendar")
-        save("calendar", modal = true)
-        ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Transcript").performClick()
         waitForText("Speaker 1: Let's use the green cover. I'll send the draft by Friday.\nSpeaker 2: Great. Let's review the print samples on Monday at 10 am.")
+        ui.onNodeWithText("Notes").performClick()
+        waitForText("Add to calendar")
+        ui.onAllNodesWithText("Add to calendar").onFirst().performClick()
+        // Robolectric's multi-window idle detection can wait indefinitely on a modal.
+        // Drive the Compose and Android test clocks explicitly, then check the dialog window.
+        repeat(3) {
+            ui.mainClock.advanceTimeBy(200)
+            ui.runOnUiThread { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200)) }
+        }
+        save("calendar", modal = true)
     }
 
     @Test fun calendarIntentSharesOnlyReviewedFields() {
