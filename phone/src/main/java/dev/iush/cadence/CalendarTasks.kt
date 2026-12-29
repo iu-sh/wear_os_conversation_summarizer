@@ -24,6 +24,8 @@ internal fun calendarTasks(note: Note, zone: ZoneId = ZoneId.systemDefault()): L
     val tasks = if (suggested) suggestions(note) else actions
     return tasks.map { text ->
         val body = withoutLabels(text)
+        // A spoken zone is not necessarily the phone's zone. Leave it for manual review.
+        if (explicitZone.containsMatchIn(body)) return@map CalendarTask(text, null, null, suggested)
         val date = taskDate(body, recorded)
         val time = taskTime(body)?.takeIf {
             // A wall clock time in a DST gap or overlap has no unique instant.
@@ -32,6 +34,12 @@ internal fun calendarTasks(note: Note, zone: ZoneId = ZoneId.systemDefault()): L
         CalendarTask(text, date, time, suggested)
     }
 }
+
+private val explicitZone = Regex(
+    """\b(?:utc|gmt|[ecmp][ds]?t|[ec]est|cet|ist|jst|bst|a[ewc][ds]t|(?:pacific|mountain|central|eastern|local) time)\b|""" +
+        """\b(?:africa|america|asia|australia|europe|pacific)/|\d(?:\s*[ap]\.?m\.?)?\s*[+−-]\d{2}:?\d{2}\b""",
+    RegexOption.IGNORE_CASE
+)
 
 private const val stamp = """\d{1,4}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?"""
 private val prefix = Regex(
@@ -49,6 +57,8 @@ private fun withoutLabels(text: String): String {
 }
 
 private val spaces = Regex("""\s+""")
+// Gemma joins clips with blank lines. A break inside “Do not … send” isn't a new task.
+private val unfinishedBreak = Regex("""(?<![.!?])\r?\n(?:[ \t]*\r?\n)*""")
 private val sentenceEnd = Regex("""(?<=[.!?])\s+|[\r\n]+""")
 private val quoted = Regex("""["“`][^"”`]*(?:["”`]|$)|(?<!\w)['‘].*?(?:['’](?!\w)|$)""", RegexOption.DOT_MATCHES_ALL)
 private val request = Regex("""^(?:can|could|would) you (?:please )?""", RegexOption.IGNORE_CASE)
@@ -74,13 +84,14 @@ private val unsafe = Regex(
 )
 
 private fun suggestions(note: Note): List<String> = sequenceOf(note.summary, note.transcript)
-    .flatMap { source ->
+    .flatMapIndexed { index, source ->
         // Don't promote a sentence cut off by the scan limit.
         val sample = source.take(32_768)
         val complete = if (sample.length == source.length) sample else
             sample.take(sample.indexOfLast { it in ".!?\n" } + 1)
         // Keep a quote marker so the surrounding sentence is also rejected.
-        sentenceEnd.splitToSequence(quoted.replace(complete, "\""))
+        val content = if (index == 1) unfinishedBreak.replace(complete, " ") else complete
+        sentenceEnd.splitToSequence(quoted.replace(content, "\""))
     }
     .mapNotNull { sentence ->
         if (sentence.length > 200) return@mapNotNull null

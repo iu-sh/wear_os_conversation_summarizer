@@ -65,6 +65,19 @@ class CalendarTasksTest {
         assertNull(task("Call Sam [14:22] at 00:12:04").time)
     }
 
+    @Test fun neverAssumePhoneZoneForAnExplicitForeignZone() {
+        for (zoneHint in listOf("UTC", "PDT", "Eastern time", "Europe/Berlin", "+05:30")) {
+            val item = task("Call Lee tomorrow at 3 PM $zoneHint")
+            assertNull(item.date)
+            assertNull(item.time)
+        }
+    }
+
+    @Test fun chunkBreakCannotTurnANegationIntoATask() {
+        val example = note.copy(transcript = "Do not\n\nsend the invoice tomorrow. Please review the notes.")
+        assertEquals(listOf("review the notes"), calendarTasks(example, zone).map { it.text })
+    }
+
     @Test fun suggestionsAreStandaloneDeduplicatedAndFreeOfTranscriptMetadata() {
         val tasks = calendarTasks(note.copy(
             actions = listOf(" "), summary = "We discussed the budget. Send the draft by Friday.",

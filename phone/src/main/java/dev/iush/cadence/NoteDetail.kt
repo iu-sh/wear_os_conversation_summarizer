@@ -58,7 +58,7 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
         try {
             val result = withContext(Dispatchers.IO) { Store.get(context, id) }
             if (result == null) back() else {
-                val detected = if (result.busy) emptyList() else withContext(Dispatchers.Default) {
+                val detected = if (result.busy && result.summary.isBlank()) emptyList() else withContext(Dispatchers.Default) {
                     // Bad date hints must not make the audio or original notes inaccessible.
                     try { calendarTasks(result) } catch (_: IllegalArgumentException) {
                         result.actions.map { CalendarTask(it, null, null, false) }

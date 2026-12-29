@@ -3,7 +3,9 @@ package dev.iush.cadence
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.graphics.asAndroidBitmap
+import android.graphics.Canvas
+import android.view.View
+import org.robolectric.shadows.ShadowDialog
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import org.json.JSONObject
@@ -51,10 +53,25 @@ class GalleryTest {
         ui.waitForIdle()
     }
 
-    @OptIn(ExperimentalTestApi::class)
-    private fun save(name: String, node: SemanticsNodeInteraction = ui.onRoot()) {
+    // Window PixelCopy waits for a hardware frame, which a JVM renderer cannot provide.
+    // Draw the real Compose hierarchy and, when present, its modal window on a native canvas.
+    private fun save(name: String, modal: Boolean = false) {
         ui.waitForIdle()
-        val bitmap = node.captureToImage().asAndroidBitmap()
+        val bitmap = ui.runOnIdle {
+            val root = checkNotNull(ui.activity.findViewById<View>(android.R.id.content))
+            val image = Bitmap.createBitmap(root.width, root.height, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(image)
+            root.draw(canvas)
+            if (modal) {
+                val dialog = checkNotNull(ShadowDialog.getLatestDialog())
+                check(dialog.isShowing)
+                val view = checkNotNull(dialog.window).decorView
+                canvas.drawColor(0x80000000.toInt())
+                canvas.translate((root.width - view.width) / 2f, (root.height - view.height) / 2f)
+                view.draw(canvas)
+            }
+            image
+        }
         val output = File("build/gallery/$name.png")
         output.parentFile.mkdirs()
         output.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
@@ -75,7 +92,7 @@ class GalleryTest {
         save("conversation")
         ui.onAllNodesWithText("Add to calendar").onFirst().performClick()
         waitForText("Open calendar")
-        save("calendar", ui.onNode(isDialog()))
+        save("calendar", modal = true)
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithText("Transcript").performClick()
         waitForText("Speaker 1: Let's use the green cover. I'll send the draft by Friday.\nSpeaker 2: Great. Let's review the print samples on Monday at 10 am.")
