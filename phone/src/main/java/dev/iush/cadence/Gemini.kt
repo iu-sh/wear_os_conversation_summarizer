@@ -84,7 +84,7 @@ object Gemini {
                 "type":"object", "required":["title","summary","actions"],
                 "properties":{
                   "title":{"type":"string"}, "summary":{"type":"string"},
-                  "actions":{"type":"array","items":{"type":"string"}}
+                  "actions":{"type":"array","description":"All concrete follow-ups, promises, requests and reminders, including those without an owner or deadline. One per entry.","items":{"type":"string"}}
                 }
               }
             }""",

@@ -112,7 +112,8 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
                             )
                             Button(onClick = { processing = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
                                 Text(when (note.status) {
-                                    "Saved on phone" -> "Create notes"
+                                    SHORT_AUDIO -> "Create notes anyway"
+                                    "Saved on phone", UNKNOWN_AUDIO -> "Create notes"
                                     "Ready" -> "Process again"
                                     else -> "Retry processing"
                                 })
@@ -120,6 +121,26 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
                         }
                     }
                 }
+            }
+            if (note.summary.isNotBlank() || note.actions.isNotEmpty()) {
+                item("actions") {
+                    if (note.actions.isEmpty()) {
+                        TextHeading("Action items")
+                        Text("No action items detected.", color = Muted)
+                    } else {
+                        TextHeading("Action items (${note.actions.size})") { copy(note.actions.joinToString("\n")) }
+                    }
+                }
+                items(note.actions) { action ->
+                    Row(Modifier.padding(bottom = 10.dp)) {
+                        Text("•", modifier = Modifier.padding(end = 12.dp), color = Mint)
+                        SelectionContainer { Text(action, lineHeight = 24.sp) }
+                    }
+                }
+            }
+            if (note.summary.isNotBlank()) item("summary") {
+                TextHeading("Summary") { copy(note.summary) }
+                SelectionContainer { Text(note.summary, lineHeight = 25.sp) }
             }
             item("copies") {
                 OutlinedButton(
@@ -129,19 +150,6 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
                     Icon(Icons.Rounded.FileDownload, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Export ZIP or back up to Drive")
-                }
-            }
-            if (note.summary.isNotBlank()) item("summary") {
-                TextHeading("Summary") { copy(note.summary) }
-                SelectionContainer { Text(note.summary, lineHeight = 25.sp) }
-            }
-            if (note.actions.isNotEmpty()) item("actions") {
-                TextHeading("Action items") { copy(note.actions.joinToString("\n")) }
-                note.actions.forEach { action ->
-                    Row(Modifier.padding(bottom = 10.dp)) {
-                        Text("•", modifier = Modifier.padding(end = 12.dp), color = Mint)
-                        SelectionContainer { Text(action, lineHeight = 24.sp) }
-                    }
                 }
             }
             if (note.transcript.isNotBlank()) {
@@ -192,11 +200,11 @@ internal fun NoteDetail(id: String, revision: Long, model: PhoneUiModel, back: (
 }
 
 @Composable
-private fun TextHeading(label: String, copy: () -> Unit) {
+private fun TextHeading(label: String, copy: (() -> Unit)? = null) {
     HorizontalDivider(Modifier.padding(top = 18.dp, bottom = 8.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Medium)
-        IconButton(onClick = copy) { Icon(Icons.Rounded.ContentCopy, "Copy $label", Modifier.size(20.dp), tint = Mint) }
+        if (copy != null) IconButton(onClick = copy) { Icon(Icons.Rounded.ContentCopy, "Copy $label", Modifier.size(20.dp), tint = Mint) }
     }
 }
 

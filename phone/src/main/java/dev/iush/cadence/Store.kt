@@ -39,6 +39,13 @@ private fun File.syncDirectory() {
     try { Os.fsync(fd) } finally { Os.close(fd) }
 }
 
+internal const val MIN_AUTO_MS = 60_000L
+internal const val SHORT_AUDIO = "Audio only · Under 60 seconds"
+internal const val UNKNOWN_AUDIO = "Audio only · Duration unavailable"
+
+internal fun automaticMode(mode: Mode, durationMs: Long?): Mode =
+    if (durationMs != null && durationMs >= MIN_AUTO_MS) mode else Mode.MANUAL
+
 object Store {
     private val revision = MutableStateFlow(0L)
     val changes: StateFlow<Long> = revision
@@ -93,9 +100,20 @@ object Store {
                 audio.inputStream().use { it.copyTo(out) }
                 out.fd.sync()
             }
+            // A missing or malformed duration must never lose audio or trigger a cloud upload.
+            val duration = try {
+                audio.inputStream().buffered().use { scanAdts(it).durationMs(audio.length()) }
+            } catch (_: java.io.IOException) { null }
+            val status = when {
+                duration == null -> UNKNOWN_AUDIO
+                duration < MIN_AUTO_MS -> SHORT_AUDIO
+                else -> "Saved on phone"
+            }
             val meta = JSONObject().put("id", id).put("started", started).put("title", "Watch recording")
-                .put("status", "Saved on phone").put("busy", false).put("source", "")
-            if (mode != Mode.MANUAL) pending(meta, mode, true)
+                .put("status", status).put("busy", false).put("source", "")
+            if (duration != null) meta.put("durationMs", duration)
+            val automatic = automaticMode(mode, duration)
+            if (automatic != Mode.MANUAL) pending(meta, automatic, true)
             metadata(stage).writeSynced(meta.toString(2))
             stage.syncDirectory()
             check(stage.renameTo(dir))

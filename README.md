@@ -20,6 +20,8 @@ adb -s WATCH_SERIAL install -r wear-debug.apk
 
 Debug APKs are for testing, not publication. A fresh runner generates a new debug key; updating across runs can fail with `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. **Export your notes and confirm all watch transfers before uninstalling anything.** Uninstalling deletes private data. A production release needs stable private signing for both modules.
 
+**Short recordings:** Cadence saves audio of any length. Automatic transcription and notes start at 60 seconds of recorded audio for either provider. Shorter or unreadable durations stay audio-only; choose **Create notes anyway** on a short recording to process it manually. Finished notes always show **Action items**, including when the model found none.
+
 ## Choose how to process
 
 | Method | Setup | Trade-offs |

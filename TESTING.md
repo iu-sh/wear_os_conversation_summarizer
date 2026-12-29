@@ -9,6 +9,10 @@ These are **planned checks**, not a claim of device validation. Use fictional de
 3. Send three recordings. Interrupt connectivity during a large transfer. Kill/relaunch each app. Confirm all three play, in order by recording time, with no duplicates. Delete one on the phone, rescan on both and confirm it stays gone.
 4. Test silence, a very short tap, low storage, a busy microphone, a call, interrupted recording and a long recording. Verify the UI never silently loses a pending recording or reports false success. Check battery, device temperature and file sizes.
 
+## One-minute cutoff and action items
+
+With automatic processing enabled, try a 15-second and a 65-second clip in each mode. Both must transfer and play. The short one must show audio only and not enqueue AI; test manual creation separately. The long one should run automatically. Check for a visible Action items section above Summary with the example below. Also test a factual clip with no follow-ups: the section should say none were detected, not disappear.
+
 ## Compare recognition on the same audio
 
 Use two nearby speakers, then repeat across a table and with background noise:

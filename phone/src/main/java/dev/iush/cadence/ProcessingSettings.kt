@@ -115,7 +115,7 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("New recordings", fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Medium)
-            Text("Automatic processing applies to new arrivals only. Existing recordings stay as they are. Cadence never switches providers on its own.",
+            Text("Automatic notes start at 60 seconds. Shorter recordings are saved as audio only. You can still create notes manually.",
                 color = Muted, style = MaterialTheme.typography.bodyMedium)
             for (mode in listOf(Mode.MANUAL, Mode.GEMMA, Mode.GEMINI)) {
                 ModeChoice(mode, mode == options.mode, options.ready(mode), enabled) {
@@ -155,8 +155,8 @@ internal fun ProcessingSettings(model: PhoneUiModel, back: () -> Unit) {
     }
     dialog?.let { pending ->
         val (title, body, action) = when (pending) {
-            SetupDialog.ENABLE_CLOUD -> Triple("Use Gemini automatically?", "For recordings made after you opt in, including delayed transfers: $CLOUD_NOTICE Only proceed if everyone agrees to cloud processing.", "Enable cloud")
-            SetupDialog.ENABLE_LOCAL -> Triple("Use Gemma automatically?", "Every new recording will be processed on this phone. Longer recordings may use significant battery and take time.", "Enable Gemma")
+            SetupDialog.ENABLE_CLOUD -> Triple("Use Gemini automatically?", "For recordings of at least 60 seconds made after you opt in, including delayed transfers: $CLOUD_NOTICE Only proceed if everyone agrees to cloud processing.", "Enable cloud")
+            SetupDialog.ENABLE_LOCAL -> Triple("Use Gemma automatically?", "New recordings of at least 60 seconds will be processed on this phone. Longer recordings may use significant battery and take time.", "Enable Gemma")
             SetupDialog.CLEAR_KEY -> Triple("Clear API key?", "This removes the saved key from this phone. If Gemini is automatic, new recordings will switch to audio only. Pending Gemini jobs may fail.", "Clear key")
             SetupDialog.REMOVE_MODEL -> Triple("Remove local model?", "Only Cadence’s private copy will be removed. If Gemma is automatic, new recordings will switch to audio only. Pending Gemma jobs may fail.", "Remove")
             SetupDialog.REPLACE_MODEL -> Triple("Replace local model?", "Choose another compatible model. Wait until any active Gemma analysis finishes before replacing it.", "Choose file")
