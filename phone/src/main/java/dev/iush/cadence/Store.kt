@@ -46,6 +46,16 @@ internal const val UNKNOWN_AUDIO = "Audio only · Duration unavailable"
 internal fun automaticMode(mode: Mode, durationMs: Long?): Mode =
     if (durationMs != null && durationMs >= MIN_AUTO_MS) mode else Mode.MANUAL
 
+internal fun durationOf(audio: File): Long? = try {
+    audio.inputStream().buffered().use { scanAdts(it).durationMs(audio.length()) }
+} catch (_: java.io.IOException) { null }
+
+internal fun audioOnlyStatus(duration: Long?): String = when {
+    duration == null -> UNKNOWN_AUDIO
+    duration < MIN_AUTO_MS -> SHORT_AUDIO
+    else -> "Saved on phone"
+}
+
 object Store {
     private val revision = MutableStateFlow(0L)
     val changes: StateFlow<Long> = revision
@@ -101,14 +111,8 @@ object Store {
                 out.fd.sync()
             }
             // A missing or malformed duration must never lose audio or trigger a cloud upload.
-            val duration = try {
-                audio.inputStream().buffered().use { scanAdts(it).durationMs(audio.length()) }
-            } catch (_: java.io.IOException) { null }
-            val status = when {
-                duration == null -> UNKNOWN_AUDIO
-                duration < MIN_AUTO_MS -> SHORT_AUDIO
-                else -> "Saved on phone"
-            }
+            val duration = durationOf(audio)
+            val status = audioOnlyStatus(duration)
             val meta = JSONObject().put("id", id).put("started", started).put("title", "Watch recording")
                 .put("status", status).put("busy", false).put("source", "")
             if (duration != null) meta.put("durationMs", duration)
@@ -163,6 +167,15 @@ object Store {
         } catch (_: Exception) {
             status(dir, "Couldn't queue analysis. Please retry.", false)
         }
+    }
+    // WorkManager can retain an automatic request enqueued by a pre-cutoff version.
+    // Re-evaluate it before touching either provider, using the audio for legacy notes.
+    @Synchronized internal fun skipAutomatic(dir: File, mode: Mode): Boolean {
+        val duration = read(dir).optLong("durationMs", -1L).takeIf { it >= 0L }
+            ?: durationOf(File(dir, "audio.aac"))
+        if (automaticMode(mode, duration) != Mode.MANUAL) return false
+        status(dir, audioOnlyStatus(duration), false)
+        return true
     }
     @Synchronized internal fun begin(dir: File, source: String) {
         val m = read(dir)

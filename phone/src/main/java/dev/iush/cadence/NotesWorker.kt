@@ -39,6 +39,7 @@ class NotesWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         }
         try {
             checkActive()
+            if (automatic && Store.skipAutomatic(dir, mode)) return@withContext Result.success()
             Store.status(dir, "Queued · $source", true)
             queue.withLock {
                 checkActive()

@@ -39,6 +39,23 @@ class RecordingPolicyTest {
         assertNull(duration(byteArrayOf()))
     }
 
+    @Test fun oldQueuedCloudJobWithoutMetadataKeepsAudioAndClearsBusyFlag() {
+        val dir = java.nio.file.Files.createTempDirectory("queued").toFile()
+        try {
+            val file = dir.resolve("audio.aac")
+            val original = audio(250)
+            file.writeBytes(original)
+            val meta = dir.resolve("metadata.json")
+            meta.writeText("""{"busy":true,"auto":true,"mode":"GEMINI","startedWork":false}""")
+            assertTrue(Store.skipAutomatic(dir, Mode.GEMINI))
+            val saved = org.json.JSONObject(meta.readText())
+            assertEquals(SHORT_AUDIO, saved.getString("status"))
+            assertFalse(saved.getBoolean("busy"))
+            assertFalse(saved.has("auto"))
+            assertArrayEquals(original, file.readBytes())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun preservesMultipleTasksAndAcceptsNoFollowUps() {
         val data = """{"title":"Wrap up","summary":"Planning","actions":["Send the draft", "Review by Wednesday"]}"""
         assertEquals(listOf("Send the draft", "Review by Wednesday"), parseAnalysis(data).actions)
